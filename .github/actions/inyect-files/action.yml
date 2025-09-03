@@ -1,0 +1,77 @@
+name: Create CODEOWNERS
+description: Composite action para crear CODEOWNERS y agregar pipeline
+
+inputs:
+  org:
+    required: true
+    description: 'Organization name'
+  repo:
+    required: true
+    description: 'Repository name'
+  pipeline:
+    required: true
+    description: 'Pipeline name'
+  GH_PAT:
+    required: true
+    description: 'GH_PAT'
+    
+runs:
+  using: "composite"
+  steps:
+    - name: Checkout
+      uses: actions/checkout@v4
+
+    - name: Add  pipeline
+      shell: bash
+      run: | 
+        git clone https://jmaximiliano-ext_pichper:${{ inputs.GH_PAT }}@github.com/${{ inputs.org }}/${{ inputs.repo }}.git
+        git config --global user.email "asd"
+        git config --global user.name "jmaximiliano-ext_pichper"
+
+        
+        cd ./${{ inputs.repo }}
+        CURRENT_BRANCH=$(git branch --show-current)
+        
+        if [[ "$CURRENT_BRANCH" != "develop" && "$CURRENT_BRANCH" != "calidad" ]]; then
+          echo "✅ Rama actual '$CURRENT_BRANCH' permitida para inyección"
+          mkdir -p .github/workflows
+          cp ../activadores/${{ inputs.pipeline }}.yml .github/workflows
+          git add .
+          git commit -m "create pipeline by action"
+          git push
+        else
+          echo "⏭️  Saltando porque la rama actual es '$CURRENT_BRANCH'"
+        fi
+
+
+        if git show-ref --quiet refs/remotes/origin/develop; then
+          echo "La rama 'develop' existe. Realizando push..."
+          git checkout develop
+          mkdir -p ./.github/workflows
+          #mv CODEOWNERS-template.txt ./${{ inputs.repo }}/.github/CODEOWNERS
+          cp ../activadores/${{ inputs.pipeline }}.yml ./.github/workflows
+
+          git add .
+          git commit -m "create pipeline by action"
+          git push
+        else
+          echo "La rama 'develop' no existe."
+        fi
+
+        if git show-ref --quiet refs/remotes/origin/calidad; then
+          echo "La rama 'calidad' existe. Realizando push..."
+          git checkout calidad
+
+          mkdir -p ./.github/workflows
+          #mv pipeline-template.txt ./${{ inputs.repo }}/.github/CODEOWNERS
+          mv ../activadores/${{ inputs.pipeline }}.yml ./.github/workflows
+
+          git add .
+          git commit -m "create CODEOWNERS by action"
+          git push
+        else
+          echo "La rama 'calidad' no existe."
+        fi
+
+
+

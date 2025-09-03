@@ -1,0 +1,175 @@
+name: ADO Migration Tool Production
+on:
+  workflow_dispatch:
+    inputs:
+      pipeline:
+        description: 'Seleccione el pipeline'
+        required: true
+        type: choice
+        options:
+          - npm-storage-account-typescript
+          - java-springboot-gradle
+          - java-springboot-maven
+          - lib-maven-java
+  
+jobs:         
+  Get-Repositories-to-Migrate:
+      runs-on: ubuntu-latest
+      outputs:
+        REPOSITORIES: ${{ steps.set-matrix.outputs.REPO }}
+        
+      steps:
+        - name: Checkout to repository
+          uses: actions/checkout@v4
+       
+        - name: Set matrix data
+          id: set-matrix
+          run: |
+            echo "REPO=$(awk -F',' 'NR > 1 {print $1}' repositories.csv | jq -R -c -s 'split("\n") | map(select(. != ""))')" >> $GITHUB_OUTPUT 
+        
+  Migration:
+    continue-on-error: true
+    runs-on: bp-ubuntu-22.04  
+    needs: Get-Repositories-to-Migrate
+    strategy:
+      # SET MATRIX WITH PROJECTS TO MIGRATE
+      matrix:
+        repository: ${{fromJson(needs.Get-Repositories-to-Migrate.outputs.REPOSITORIES)}}
+    env:
+      GH_PAT: ${{ secrets.GH_PAT }}
+      ADO_PAT: ${{ secrets.ADO_PAT }}
+      
+    steps:
+      - name: Checkout to repository
+        uses: actions/checkout@v4
+
+      - name: Set up organization origen Azure Devops
+        run: echo "ORGORIGEN=$(awk -F',' -v repo="${{ matrix.repository }}" 'NR > 1 && $1 == repo {print $2}' repositories.csv)" >> $GITHUB_ENV
+
+      - name: Set up proyecto origen Azure Devops
+        run: echo "PROORIGEN=$(awk -F',' -v repo="${{ matrix.repository }}" 'NR > 1 && $1 == repo {print $3}' repositories.csv)" >> $GITHUB_ENV
+
+          
+      - name: Set up organization target Github
+        run: echo "ORGTARGET=$(awk -F',' -v repo="${{ matrix.repository }}" 'NR > 1 && $1 == repo {print $4}' repositories.csv)" >> $GITHUB_ENV
+
+      - name: debug
+        run: |
+          echo "repositorio ${{ matrix.repository }}"
+          echo "org destino github ${{ env.ORGTARGET }}"
+          echo "org origen Azure ${{ env.ORGORIGEN }}"
+          echo "pro origen Azure ${{ env.PROORIGEN }}"
+
+          
+      - name: Check if repository exists
+        if: false
+        run: |
+          response=$(curl -s -o /dev/null -w "%{http_code}" -H "Authorization: Bearer ${{ secrets.GH_PAT }}" "https://api.github.com/repos/${{ env.ORGTARGET }}/${{ matrix.repository }}")
+            # Verificar el código de respuesta
+            if [ "$response" -eq 200 ]; then
+              echo "El repositorio ${{ env.ORGTARGET }}/${{ matrix.repository }} existe."
+              exit 1
+            else
+              echo "El repositorio ${{ env.ORGTARGET }}/${{ matrix.repository }} no existe."
+            fi
+
+      - name: Install GitHub CLI
+        run: sudo apt update && sudo apt install gh -y
+
+      - name: Install gh ado2gh extension
+        run: gh extension install github/gh-ado2gh
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+  
+      - name: Migration
+        if: false
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+          ADO_PAT: ${{ secrets.ADO_PAT }}
+        run: |
+          # Verifica si GitHub CLI (gh) está instalado
+          if ! command -v gh &> /dev/null; then
+              sudo apt update
+              sudo apt install -y gh
+          fi
+          
+          # Verifica si la extensión 'ado2gh' está instalada
+          if gh extension list | grep -q "github/gh-ado2gh"; then
+              echo "La extensión 'gh ado2gh' ya está instalada."
+          else
+              echo "La extensión 'gh ado2gh' no está instalada. Procediendo a instalarla..."
+              gh extension install github/gh-ado2gh
+              if [ $? -eq 0 ]; then
+                  echo "La extensión 'gh ado2gh' se instaló correctamente."
+              else
+                  echo "Ocurrió un error al intentar instalar la extensión 'gh ado2gh'."
+                  exit 1
+              fi
+          fi
+                    
+          gh ado2gh migrate-repo --ado-org ${{ env.ORGORIGEN }} --ado-team-project ${{ env.PROORIGEN }} --ado-repo ${{ matrix.repository }} --github-org ${{ env.ORGTARGET }} --github-repo ${{ matrix.repository }} --target-repo-visibility private
+          
+      - name: inyect codeowers and activators
+        if: false
+        uses: pichper-dryrun/azure-migration-tool/.github/actions/inyect-files@main
+        with:
+          org: ${{ env.ORGTARGET }}
+          repo: ${{ matrix.repository }}
+          pipeline: ${{ inputs.pipeline }}
+          GH_PAT: ${{ secrets.GH_PAT }}
+
+      - name: Set repository teams and permissions
+        #if: false
+        run: |
+          GRUPOS=$(awk -F',' -v repo="${{ matrix.repository }}" 'NR > 1 && $1 == repo {print $5}' repositories.csv)
+          IFS=';' read -ra TEAM_ENTRIES <<< "$GRUPOS"
+          for ENTRY in "${TEAM_ENTRIES[@]}"; do
+            ENTRY_CLEAN=$(echo "$ENTRY" | tr -d '[]')
+            TEAM=$(echo "$ENTRY_CLEAN" | cut -d'=' -f1)
+            PERMISSION=$(echo "$ENTRY_CLEAN" | cut -d'=' -f2)
+            echo "Asignando $TEAM con permiso $PERMISSION a ${{ env.ORGTARGET }}/${{ matrix.repository }}"
+            gh api -X PUT \
+              -H "Accept: application/vnd.github+json" \
+              /orgs/${{ env.ORGTARGET }}/teams/$TEAM/repos/${{ env.ORGTARGET }}/${{ matrix.repository }} \
+              -f permission=$PERMISSION \
+              -H "Authorization: token ${{ secrets.GH_PAT }}"
+          done
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+
+      - name: Inyectar variables en GitHub Environment desde CSV con curl
+        if: false
+        env:
+          GH_TOKEN: ${{ secrets.GH_PAT }}
+        run: |
+          sleep 15
+          REPO_OWNER=${{ env.ORGTARGET }}
+          REPO_NAME=${{ matrix.repository }}
+
+          if [ ! -f variables/environment/${{ inputs.pipeline }}.csv ]; then
+            echo "Archivo var_environment.csv no encontrado. Saliendo."
+            exit 0
+          fi
+
+          tail -n +2 variables/environment/${{ inputs.pipeline }}.csv | while IFS=',' read -r ENVIRONMENT VAR_NAME VAR_VALUE; do
+            echo "Verificando existencia del environment '$ENVIRONMENT'..."
+            
+            curl -s -L -X PUT \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/environments/$ENVIRONMENT" \
+              -d '{}'
+
+            echo "Creando variable '$VAR_NAME' con valor '$VAR_VALUE' en '$ENVIRONMENT'..."
+
+            curl -s -L -X POST \
+              -H "Accept: application/vnd.github+json" \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "https://api.github.com/repos/$REPO_OWNER/$REPO_NAME/environments/$ENVIRONMENT/variables" \
+              -d "{\"name\":\"$VAR_NAME\",\"value\":\"$VAR_VALUE\"}"
+          done
+
+
+
