@@ -1,0 +1,10 @@
+name: Activador lib-java-maven
+on:
+  workflow_dispatch:
+
+jobs:
+  microfrontend:
+    uses  org-peru/pipelines-master/.github/workflows/orquestador-lib-maven-java.yml@main
+    with:
+      javaVersion: "11" #11 es la default
+    secrets: inherit

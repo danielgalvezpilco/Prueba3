@@ -1,0 +1,10 @@
+name: Disparador java-springboot-maven
+on:
+  workflow_dispatch:
+  # push:
+  #   branches: [ main ]
+
+jobs:
+  microservicio:
+    uses: org-peru/pipelines-master/.github/workflows/orquestador-java-springboot-maven.yml@main
+    secrets: inherit

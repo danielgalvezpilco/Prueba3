@@ -1,0 +1,5 @@
+# Teams aprobadores para las ramas protegidas 
+* @cliente-peru/DSO_TOOLS_PRD_CEMPRESAS_SURICE_LT
+
+# Teams aprobadores para cambios al archivo CODEOWNERS
+**/.github/** @cliente-peru/DSO_TOOLS_PRD_DIVOT_DEVSECOPS @cliente-peru/DSO_TOOLS_PRD_DIVOT_DEVSECOPS_ADMIN @cliente-peru/DSO_TOOLS_PRD_SERVICES

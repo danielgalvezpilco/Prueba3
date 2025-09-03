@@ -1,0 +1,2 @@
+ambiente,variable,valor
+desarrollo,IMAGE_BASE_DOCKERFILE,xxxxx.io/clienteaperu/bbk-portalempresas/openjdk:alpine_3.18.5-base-des
